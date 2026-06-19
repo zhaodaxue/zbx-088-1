@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>社区自行车桩 · 借还热力复盘</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:#f0f2f5;color:#333;min-height:100vh}
+.header{background:linear-gradient(135deg,#1a3a5c,#2d6a9f);color:#fff;padding:28px 40px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.header h1{font-size:24px;font-weight:600;letter-spacing:1px}
+.header p{margin-top:6px;font-size:13px;opacity:.8}
+.container{max-width:1100px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:24px;margin-bottom:20px}
+.card-title{font-size:16px;font-weight:600;margin-bottom:16px;color:#1a3a5c;border-left:3px solid #2d6a9f;padding-left:10px}
+.upload-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.upload-row input[type=file]{font-size:14px}
+.btn{display:inline-block;padding:8px 20px;border:none;border-radius:6px;font-size:14px;cursor:pointer;transition:all .2s}
+.btn-primary{background:#2d6a9f;color:#fff}
+.btn-primary:hover{background:#1a3a5c}
+.report-box{margin-top:14px;padding:12px 16px;background:#f7fafd;border-radius:6px;font-size:13px;line-height:1.8;display:none}
+.report-box .num{font-weight:700;color:#2d6a9f}
+.controls{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.controls label{font-size:14px;font-weight:500;color:#555}
+.controls select{padding:8px 14px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;min-width:160px;outline:none;transition:border .2s}
+.controls select:focus{border-color:#2d6a9f}
+#heatmap-chart{width:100%;height:560px}
+.detail-panel{display:none}
+.detail-panel.active{display:block}
+.detail-header{font-size:14px;color:#666;margin-bottom:10px}
+.detail-header span{font-weight:600;color:#1a3a5c}
+.event-table{width:100%;border-collapse:collapse;font-size:13px}
+.event-table th{background:#f0f4f8;padding:10px 14px;text-align:left;font-weight:600;color:#444;border-bottom:2px solid #d0d5dd}
+.event-table td{padding:9px 14px;border-bottom:1px solid #eef1f5}
+.event-table tr:hover td{background:#f7fafd}
+.badge-borrow{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#fff3e0;color:#e65100}
+.badge-return{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#e8f5e9;color:#2e7d32}
+.empty-state{text-align:center;padding:60px 20px;color:#999;font-size:15px}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🚲 社区自行车桩 · 借还热力复盘</h1>
+  <p>上传 CSV 数据，按 15 分钟粒度查看一周借出热力图，点击色块查看原始事件</p>
+</div>
+
+<div class="container">
+  <div class="card">
+    <div class="card-title">数据导入</div>
+    <div class="upload-row">
+      <input type="file" id="csv-file" accept=".csv">
+      <button class="btn btn-primary" id="btn-upload">导入 CSV</button>
+    </div>
+    <div class="report-box" id="import-report"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">桩位选择</div>
+    <div class="controls">
+      <label for="dock-select">选择桩位：</label>
+      <select id="dock-select"><option value="">-- 请先导入数据 --</option></select>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">一周借出热力图</div>
+    <div id="heatmap-chart"></div>
+    <div id="heatmap-empty" class="empty-state">请选择一个桩位查看热力图</div>
+  </div>
+
+  <div class="card detail-panel" id="detail-panel">
+    <div class="card-title">时段事件明细</div>
+    <div class="detail-header" id="detail-header"></div>
+    <table class="event-table">
+      <thead><tr><th>时间戳</th><th>桩位</th><th>事件</th></tr></thead>
+      <tbody id="detail-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+var chart = echarts.init(document.getElementById('heatmap-chart'));
+var DAYS = ['周一','周二','周三','周四','周五','周六','周日'];
+
+function loadReport(){
+  fetch('/api/import-report').then(r=>r.json()).then(d=>{
+    if(!d.total_rows) return;
+    var box=document.getElementById('import-report');
+    box.style.display='block';
+    box.innerHTML='总行数：<span class="num">'+d.total_rows+'</span>　'+
+      '有效行：<span class="num">'+d.valid_rows+'</span>　'+
+      '跳过行（缺 timestamp 或 dock_id）：<span class="num">'+d.skipped_rows+'</span>';
+  });
+}
+
+function loadDocks(){
+  fetch('/api/docks').then(r=>r.json()).then(list=>{
+    var sel=document.getElementById('dock-select');
+    sel.innerHTML='';
+    if(!list.length){sel.innerHTML='<option value="">-- 无数据 --</option>';return;}
+    list.forEach(function(d){var o=document.createElement('option');o.value=d;o.textContent=d;sel.appendChild(o)});
+    sel.dispatchEvent(new Event('change'));
+  });
+}
+
+document.getElementById('btn-upload').addEventListener('click',function(){
+  var f=document.getElementById('csv-file').files[0];
+  if(!f){alert('请先选择 CSV 文件');return;}
+  var fd=new FormData();fd.append('file',f);
+  fetch('/api/upload',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
+    var box=document.getElementById('import-report');
+    box.style.display='block';
+    if(d.error){box.innerHTML='导入失败：'+d.error;return;}
+    box.innerHTML='总行数：<span class="num">'+d.total_rows+'</span>　'+
+      '有效行：<span class="num">'+d.valid_rows+'</span>　'+
+      '跳过行（缺 timestamp 或 dock_id）：<span class="num">'+d.skipped_rows+'</span>';
+    loadDocks();
+  });
+});
+
+document.getElementById('dock-select').addEventListener('change',function(){
+  var dock=this.value;
+  if(!dock){
+    document.getElementById('heatmap-empty').style.display='block';
+    document.getElementById('heatmap-chart').style.display='none';
+    chart.clear();
+    document.getElementById('detail-panel').classList.remove('active');
+    return;
+  }
+  document.getElementById('heatmap-empty').style.display='none';
+  document.getElementById('heatmap-chart').style.display='block';
+  document.getElementById('detail-panel').classList.remove('active');
+  fetch('/api/heatmap/'+dock).then(r=>r.json()).then(renderHeatmap);
+});
+
+function renderHeatmap(resp){
+  var slots=resp.slots;
+  var data=resp.data;
+  var maxC=resp.max_count||1;
+
+  var option={
+    tooltip:{
+      position:'top',
+      formatter:function(p){
+        if(!p.data||p.data[2]===0) return '无借出';
+        return DAYS[p.data[0]]+' '+slots[p.data[1]]+'<br/>借出次数：<b>'+p.data[2]+'</b>';
+      }
+    },
+    grid:{top:30,right:80,bottom:40,left:70},
+    xAxis:{type:'category',data:DAYS,splitArea:{show:true},axisLabel:{fontSize:12}},
+    yAxis:{type:'category',data:slots,splitArea:{show:true},axisLabel:{fontSize:10}},
+    visualMap:{
+      min:0,max:maxC,calculable:true,orient:'vertical',right:10,top:'center',
+      inRange:{color:['#eef4fb','#b3d4f0','#5ba3d9','#1a6fb5','#0a3d6e']},
+      text:['高','低'],textStyle:{fontSize:11}
+    },
+    series:[{
+      type:'heatmap',data:data,
+      label:{show:false},
+      emphasis:{itemStyle:{shadowBlur:10,shadowColor:'rgba(0,0,0,.3)'}},
+      itemStyle:{borderColor:'#fff',borderWidth:2,borderRadius:3}
+    }]
+  };
+  chart.setOption(option,true);
+  chart.off('click');
+  chart.on('click',function(params){
+    if(!params.data) return;
+    var wd=params.data[0];
+    var si=params.data[1];
+    var slot=slots[si];
+    var dock=document.getElementById('dock-select').value;
+    showDetail(dock,wd,slot);
+  });
+}
+
+function showDetail(dock,weekday,slot){
+  fetch('/api/events/'+dock+'/'+weekday+'/'+slot).then(r=>r.json()).then(rows=>{
+    var panel=document.getElementById('detail-panel');
+    panel.classList.add('active');
+    document.getElementById('detail-header').innerHTML=
+      '<span>'+dock+'</span> · <span>'+DAYS[weekday]+'</span> · <span>'+slot+'</span> 时段共 <span>'+rows.length+'</span> 条借出记录';
+    var tbody=document.getElementById('detail-tbody');
+    tbody.innerHTML='';
+    if(!rows.length){tbody.innerHTML='<tr><td colspan="3" style="text-align:center;color:#999">无记录</td></tr>';return;}
+    rows.forEach(function(r){
+      var tr=document.createElement('tr');
+      var ts=r.timestamp;
+      if(ts&&ts.length>19) ts=ts.substring(0,16);
+      var badge=r.event_type==='borrow'?
+        '<span class="badge-borrow">借出</span>':'<span class="badge-return">归还</span>';
+      tr.innerHTML='<td>'+ts+'</td><td>'+r.dock_id+'</td><td>'+badge+'</td>';
+      tbody.appendChild(tr);
+    });
+    panel.scrollIntoView({behavior:'smooth'});
+  });
+}
+
+window.addEventListener('resize',function(){chart.resize()});
+
+loadReport();
+loadDocks();
+</script>
+</body>
+</html>
