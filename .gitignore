@@ -47,3 +47,9 @@ Thumbs.db
 
 # Docker
 .docker/
+
+# Runtime / generated data
+data/.app_state.json
+data/.app_state.json.tmp
+data/.lock
+data/upload.csv

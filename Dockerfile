@@ -10,4 +10,4 @@ COPY app/templates/ templates/
 
 EXPOSE 5000
 
-CMD ["gunicorn", "main:app", "-b", "0.0.0.0:5000", "--workers", "2", "--timeout", "120"]
+CMD ["gunicorn", "main:app", "-b", "0.0.0.0:5000", "--workers", "2", "--timeout", "120", "--preload"]

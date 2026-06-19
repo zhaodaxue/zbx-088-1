@@ -20,7 +20,10 @@ body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background
 .btn-primary{background:#2d6a9f;color:#fff}
 .btn-primary:hover{background:#1a3a5c}
 .report-box{margin-top:14px;padding:12px 16px;background:#f7fafd;border-radius:6px;font-size:13px;line-height:1.8;display:none}
+.report-box.error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
 .report-box .num{font-weight:700;color:#2d6a9f}
+.report-box.error .num{color:#dc2626}
+.report-box .skip-item{display:inline-block;margin-right:18px}
 .controls{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .controls label{font-size:14px;font-weight:500;color:#555}
 .controls select{padding:8px 14px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;min-width:160px;outline:none;transition:border .2s}
@@ -84,15 +87,29 @@ body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background
 var chart = echarts.init(document.getElementById('heatmap-chart'));
 var DAYS = ['周一','周二','周三','周四','周五','周六','周日'];
 
+function renderReport(d,isError){
+  var box=document.getElementById('import-report');
+  box.style.display='block';
+  box.classList.remove('error');
+  if(isError){
+    box.classList.add('error');
+    box.innerHTML='<span class="num">导入失败：</span>'+(d.error||'未知错误');
+    return;
+  }
+  if(!d.total_rows){box.style.display='none';return;}
+  var skipDetail='';
+  var sm=d.skipped_missing||0;
+  var sb=d.skipped_bad_timestamp||0;
+  if(sm>0||sb>0){
+    skipDetail='（其中：<span class="skip-item">缺 timestamp/dock_id：<span class="num">'+sm+'</span> 行</span><span class="skip-item">时间格式非法：<span class="num">'+sb+'</span> 行</span>）';
+  }
+  box.innerHTML='总行数：<span class="num">'+d.total_rows+'</span>　'+
+    '有效行：<span class="num">'+d.valid_rows+'</span>　'+
+    '跳过行总计：<span class="num">'+d.skipped_rows+'</span>'+skipDetail;
+}
+
 function loadReport(){
-  fetch('/api/import-report').then(r=>r.json()).then(d=>{
-    if(!d.total_rows) return;
-    var box=document.getElementById('import-report');
-    box.style.display='block';
-    box.innerHTML='总行数：<span class="num">'+d.total_rows+'</span>　'+
-      '有效行：<span class="num">'+d.valid_rows+'</span>　'+
-      '跳过行（缺 timestamp 或 dock_id）：<span class="num">'+d.skipped_rows+'</span>';
-  });
+  fetch('/api/import-report').then(r=>r.json()).then(d=>renderReport(d,false));
 }
 
 function loadDocks(){
@@ -108,15 +125,22 @@ function loadDocks(){
 document.getElementById('btn-upload').addEventListener('click',function(){
   var f=document.getElementById('csv-file').files[0];
   if(!f){alert('请先选择 CSV 文件');return;}
+  var btn=document.getElementById('btn-upload');
+  btn.disabled=true;btn.textContent='导入中...';
   var fd=new FormData();fd.append('file',f);
-  fetch('/api/upload',{method:'POST',body:fd}).then(r=>r.json()).then(d=>{
-    var box=document.getElementById('import-report');
-    box.style.display='block';
-    if(d.error){box.innerHTML='导入失败：'+d.error;return;}
-    box.innerHTML='总行数：<span class="num">'+d.total_rows+'</span>　'+
-      '有效行：<span class="num">'+d.valid_rows+'</span>　'+
-      '跳过行（缺 timestamp 或 dock_id）：<span class="num">'+d.skipped_rows+'</span>';
+  fetch('/api/upload',{method:'POST',body:fd}).then(function(r){
+    return r.json().then(function(d){return {ok:r.ok,status:r.status,data:d};});
+  }).then(function(res){
+    btn.disabled=false;btn.textContent='导入 CSV';
+    if(!res.ok){
+      renderReport({error:(res.data&&res.data.error)?res.data.error:'服务器错误 (HTTP '+res.status+')'},true);
+      return;
+    }
+    renderReport(res.data,false);
     loadDocks();
+  }).catch(function(err){
+    btn.disabled=false;btn.textContent='导入 CSV';
+    renderReport({error:'网络请求失败：'+err.message},true);
   });
 });
 
