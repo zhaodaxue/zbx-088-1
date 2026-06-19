@@ -1,0 +1,4 @@
+timestamp,dock_id,event_type
+2026-06-01 08:00,INIT-01,borrow
+2026-06-01 09:00,INIT-02,borrow
+2026-06-02 10:00,INIT-01,borrow

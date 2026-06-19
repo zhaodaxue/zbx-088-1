@@ -53,3 +53,10 @@ data/.app_state.json
 data/.app_state.json.tmp
 data/.lock
 data/upload.csv
+
+# Test output
+tests/output/
+tests/e2e/report.html
+.pytest_cache/
+htmlcov/
+.coverage

@@ -1,11 +1,36 @@
 import os
 import csv
 import json
-import fcntl
 import errno
 from datetime import datetime
 from collections import defaultdict
 from flask import Flask, render_template, request, jsonify
+
+try:
+    import fcntl
+
+    def _lock_file(fd):
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
+
+    def _unlock_file(fd):
+        fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+except ImportError:
+    try:
+        import msvcrt
+
+        def _lock_file(fd):
+            fd.seek(0)
+            msvcrt.locking(fd.fileno(), msvcrt.LK_LOCK, 1)
+
+        def _unlock_file(fd):
+            fd.seek(0)
+            msvcrt.locking(fd.fileno(), msvcrt.LK_UNLCK, 1)
+    except ImportError:
+        def _lock_file(fd):
+            pass
+
+        def _unlock_file(fd):
+            pass
 
 app = Flask(__name__)
 
@@ -39,14 +64,16 @@ def _slot_key(dt):
 def _acquire_lock():
     os.makedirs(DATA_DIR, exist_ok=True)
     lock_path = os.path.join(DATA_DIR, ".lock")
-    lock_fd = open(lock_path, "w")
-    fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
+    lock_fd = open(lock_path, "a+")
+    _lock_file(lock_fd)
     return lock_fd
 
 
 def _release_lock(lock_fd):
-    fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
-    lock_fd.close()
+    try:
+        _unlock_file(lock_fd)
+    finally:
+        lock_fd.close()
 
 
 def read_state():
